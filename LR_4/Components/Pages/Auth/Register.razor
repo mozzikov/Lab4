@@ -1,0 +1,76 @@
+﻿@page "/register"
+@rendermode InteractiveServer
+@layout EmptyLayout
+@inject LR_4.Data.AppDbContext DbContext
+@inject NavigationManager Navigation
+@inject IJSRuntime JSRuntime
+@using LR_4.Models
+@using System.ComponentModel.DataAnnotations
+@using System.IdentityModel.Tokens.Jwt
+@using System.Security.Claims
+@using Microsoft.IdentityModel.Tokens
+@using System.Text
+
+<div class="d-flex justify-content-center align-items-center vh-100">
+    <EditForm Model="regModel" OnValidSubmit="OnCreateAccountClick" style="min-width: 400px;">
+        <DataAnnotationsValidator />
+
+        <h3 class="text-center mb-4">Регистрация</h3>
+
+        <div class="row mb-3 align-items-center">
+            <label class="col-3 col-form-label">ФИО:</label>
+            <div class="col-9">
+                <InputText @bind-Value="regModel.FullName" class="form-control" placeholder="Введите ФИО" />
+            </div>
+        </div>
+        <div class="row mb-3 align-items-center">
+            <label class="col-3 col-form-label">Логин:</label>
+            <div class="col-9">
+                <InputText @bind-Value="regModel.Login" class="form-control" placeholder="Введите логин" />
+            </div>
+        </div>
+        <div class="row mb-3 align-items-center">
+            <label class="col-3 col-form-label">Почта:</label>
+            <div class="col-9">
+                <InputText @bind-Value="regModel.Email" class="form-control" placeholder="Введите почту" />
+            </div>
+        </div>
+        <div class="row mb-3 align-items-center">
+            <label class="col-3 col-form-label">Пароль:</label>
+            <div class="col-9">
+                <InputText @bind-Value="regModel.Password" class="form-control" type="password" placeholder="Введите пароль" />
+            </div>
+        </div>
+
+        <div class="mt-4">
+            <button type="submit" class="btn btn-primary w-100">Создать аккаунт</button>
+        </div>
+    </EditForm>
+</div>
+
+@code {
+    private RegistrationModel regModel = new();
+
+    public class RegistrationModel
+    {
+        [Required(ErrorMessage = "Введите ФИО")] public string FullName { get; set; } = "";
+        [Required(ErrorMessage = "Введите логин")] public string Login { get; set; } = "";
+        [Required(ErrorMessage = "Введите почту")][EmailAddress] public string Email { get; set; } = "";
+        [Required(ErrorMessage = "Введите пароль")] public string Password { get; set; } = "";
+    }
+
+    private async Task OnCreateAccountClick()
+    {
+        var newUser = new User
+        {
+            FullName = regModel.FullName,
+            Login = regModel.Login,
+            Email = regModel.Email,
+            PasswordHash = BCrypt.Net.BCrypt.HashPassword(regModel.Password),
+            UserRole = User.Role.User
+        };
+        DbContext.Users.Add(newUser);
+        await DbContext.SaveChangesAsync();
+        Navigation.NavigateTo("/login"); // После регистрации логичнее отправить на вход
+    }
+}

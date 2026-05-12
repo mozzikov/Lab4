@@ -1,0 +1,217 @@
+﻿@page "/gantt"
+@rendermode InteractiveServer
+@inject LR_4.Data.AppDbContext DbContext
+@using LR_4.Models
+@using Microsoft.EntityFrameworkCore
+@using System.Globalization
+
+<h3 class="mb-4">Диаграмма Ганта</h3>
+
+<div class="mb-3">
+    <select class="form-select" style="max-width:400px" @onchange="OnProjectSelected">
+        <option value="0">Выберите проект</option>
+        @foreach (var p in projects)
+        {
+            <option value="@p.Id">@p.Name</option>
+        }
+    </select>
+</div>
+
+@if (selectedProject != null && stages.Any())
+{
+    <div class="border rounded p-3 bg-white" style="overflow-x: auto;">
+        <div class="mb-2">
+            <strong>@selectedProject.Name</strong>
+            <span class="text-muted ms-2">
+                @selectedProject.DateStart.ToString("dd.MM.yyyy") — @selectedProject.DateEnd.ToString("dd.MM.yyyy")
+            </span>
+        </div>
+
+        <div style="position: relative; min-width: 800px;">
+            <div class="d-flex border-bottom pb-1 mb-2" style="margin-left: 200px;">
+                @foreach (var month in GetMonths())
+                {
+                    <div style="flex: @month.Days; text-align: center; font-size: 12px; border-left: 1px solid #ddd;">
+                        @month.Label
+                    </div>
+                }
+            </div>
+
+            @foreach (var s in stages)
+            {
+                var leftPlan = Pct(GetBarLeft(s.DateStart));
+                var widthPlan = Pct(GetBarWidth(s.DateStart, s.DateEnd));
+                var leftActual = Pct(GetBarLeft(s.DateStart));
+                var widthActual = Pct(GetActualBarWidth(s));
+                var todayPos = Pct(GetTodayPosition());
+                var color = GetBarColor(s.Status);
+
+                <div class="d-flex align-items-center mb-1" style="height: 36px;">
+                    <div style="width: 200px; flex-shrink: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 8px;"
+                         title="@s.Name">
+                        @s.Name
+                    </div>
+
+                    <div style="flex: 1; position: relative; height: 100%; background: #f9f9f9;">
+                        <div style="position: absolute; top: 6px; height: 10px; left: @leftPlan; width: @widthPlan; background-color: #e0e0e0; border-radius: 3px;"></div>
+
+                        <div style="position: absolute; top: 4px; height: 18px; left: @leftActual; width: @widthActual; background-color: @color; border-radius: 3px; opacity: 0.85; min-width: 4px;"
+                             title="@s.Name: @GetStageStatusText(s.Status)"></div>
+
+                        <div style="position: absolute; top: 0; bottom: 0; width: 2px; left: @todayPos; background-color: red; opacity: 0.6;"></div>
+                    </div>
+                </div>
+            }
+
+            <div class="mt-3 d-flex gap-3" style="margin-left: 200px; font-size: 12px;">
+                <span><span style="display:inline-block;width:14px;height:14px;background:#6c757d;border-radius:3px;vertical-align:middle;"></span> Не начат</span>
+                <span><span style="display:inline-block;width:14px;height:14px;background:#0d6efd;border-radius:3px;vertical-align:middle;"></span> В процессе</span>
+                <span><span style="display:inline-block;width:14px;height:14px;background:#198754;border-radius:3px;vertical-align:middle;"></span> Завершён</span>
+                <span><span style="display:inline-block;width:14px;height:14px;background:#dc3545;border-radius:3px;vertical-align:middle;"></span> Просрочен</span>
+                <span><span style="display:inline-block;width:2px;height:14px;background:red;opacity:0.6;vertical-align:middle;"></span> Сегодня</span>
+            </div>
+        </div>
+    </div>
+}
+else if (selectedProject != null)
+{
+    <p>У этого проекта нет этапов.</p>
+}
+
+@code {
+    private List<Project> projects = new();
+    private Project? selectedProject;
+    private List<ProjectStage> stages = new();
+
+    private DateTime chartStart;
+    private DateTime chartEnd;
+    private double totalDays;
+
+    protected override async Task OnInitializedAsync()
+    {
+        projects = await DbContext.Projects.OrderByDescending(p => p.DateStart).ToListAsync();
+    }
+
+    private async Task OnProjectSelected(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var id) && id > 0)
+        {
+            selectedProject = await DbContext.Projects
+                .Include(p => p.Stages)
+                .FirstOrDefaultAsync(p => p.Id == id);
+
+            if (selectedProject != null)
+            {
+                stages = selectedProject.Stages.OrderBy(s => s.DateStart).ToList();
+                CalculateChartBounds();
+            }
+        }
+        else
+        {
+            selectedProject = null;
+            stages = new();
+        }
+    }
+
+    private void CalculateChartBounds()
+    {
+        if (selectedProject == null || !stages.Any()) return;
+
+        var allDates = stages.SelectMany(s => new[] { s.DateStart, s.DateEnd }).ToList();
+        if (stages.Any(s => s.ActualEndDate.HasValue))
+            allDates.AddRange(stages.Where(s => s.ActualEndDate.HasValue).Select(s => s.ActualEndDate!.Value));
+        allDates.Add(selectedProject.DateStart);
+        allDates.Add(selectedProject.DateEnd);
+        allDates.Add(DateTime.Today);
+
+        chartStart = allDates.Min().AddDays(-7);
+        chartEnd = allDates.Max().AddDays(14);
+        totalDays = Math.Max((chartEnd - chartStart).TotalDays, 1);
+    }
+
+    private string Pct(double value)
+    {
+        return value.ToString("0.##", CultureInfo.InvariantCulture) + "%";
+    }
+
+    private double GetBarLeft(DateTime start)
+    {
+        var days = (start - chartStart).TotalDays;
+        return Math.Max(0, Math.Min(100, days / totalDays * 100));
+    }
+
+    private double GetBarWidth(DateTime start, DateTime end)
+    {
+        var days = Math.Max((end - start).TotalDays, 1);
+        var width = days / totalDays * 100;
+        return Math.Max(0.5, Math.Min(100 - GetBarLeft(start), width));
+    }
+
+    private double GetActualBarWidth(ProjectStage s)
+    {
+        if (s.Status == ProjectStage.StageStatus.Completed || s.Status == ProjectStage.StageStatus.Overdue)
+        {
+            var end = s.ActualEndDate ?? s.DateEnd;
+            return GetBarWidth(s.DateStart, end);
+        }
+        if (s.Status == ProjectStage.StageStatus.InProgress)
+        {
+            if (DateTime.Today > s.DateStart)
+                return GetBarWidth(s.DateStart, DateTime.Today);
+            return 0.5;
+        }
+        return GetBarWidth(s.DateStart, s.DateEnd);
+    }
+
+    private double GetTodayPosition()
+    {
+        var days = (DateTime.Today - chartStart).TotalDays;
+        return Math.Max(0, Math.Min(100, days / totalDays * 100));
+    }
+
+    private string GetBarColor(ProjectStage.StageStatus status)
+    {
+        if (status == ProjectStage.StageStatus.Completed) return "#198754";
+        if (status == ProjectStage.StageStatus.Overdue) return "#dc3545";
+        if (status == ProjectStage.StageStatus.InProgress) return "#0d6efd";
+        return "#6c757d";
+    }
+
+    private string GetStageStatusText(ProjectStage.StageStatus status)
+    {
+        if (status == ProjectStage.StageStatus.NotStarted) return "Не начат";
+        if (status == ProjectStage.StageStatus.InProgress) return "В процессе";
+        if (status == ProjectStage.StageStatus.Completed) return "Завершён";
+        if (status == ProjectStage.StageStatus.Overdue) return "Просрочен";
+        return status.ToString();
+    }
+
+    private List<MonthInfo> GetMonths()
+    {
+        var months = new List<MonthInfo>();
+        var current = new DateTime(chartStart.Year, chartStart.Month, 1);
+        while (current < chartEnd)
+        {
+            var next = current.AddMonths(1);
+            var start = current < chartStart ? chartStart : current;
+            var end = next > chartEnd ? chartEnd : next;
+            var days = (end - start).Days;
+            if (days > 0)
+            {
+                months.Add(new MonthInfo
+                {
+                    Label = current.ToString("MMM yyyy"),
+                    Days = days
+                });
+            }
+            current = next;
+        }
+        return months;
+    }
+
+    private class MonthInfo
+    {
+        public string Label { get; set; } = "";
+        public int Days { get; set; }
+    }
+}

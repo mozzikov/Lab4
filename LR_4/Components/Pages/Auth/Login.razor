@@ -1,0 +1,89 @@
+﻿@page "/"
+@page "/login"
+@rendermode InteractiveServer
+@layout EmptyLayout
+@inject LR_4.Data.AppDbContext DbContext
+@inject NavigationManager Navigation
+@inject IJSRuntime JSRuntime
+@using LR_4.Models
+@using Microsoft.EntityFrameworkCore
+@using System.ComponentModel.DataAnnotations
+@using System.IdentityModel.Tokens.Jwt
+@using System.Security.Claims
+@using Microsoft.IdentityModel.Tokens
+@using System.Text
+
+<div class="d-flex justify-content-center align-items-center vh-100">
+    <EditForm Model="loginModel" OnValidSubmit="OnLoginClick" style="min-width: 400px;">
+        <DataAnnotationsValidator />
+
+        <h3 class="text-center mb-4">Авторизация</h3>
+
+        @if (!string.IsNullOrEmpty(errorMessage))
+        {
+            <div class="alert alert-danger p-2 small">@errorMessage</div>
+        }
+
+        <div class="row mb-3 align-items-center">
+            <label class="col-3 col-form-label">Логин:</label>
+            <div class="col-9">
+                <InputText @bind-Value="loginModel.Login" class="form-control" placeholder="Введите логин" />
+            </div>
+        </div>
+
+        <div class="row mb-3 align-items-center">
+            <label class="col-3 col-form-label">Пароль:</label>
+            <div class="col-9">
+                <InputText @bind-Value="loginModel.Password" class="form-control" type="password" placeholder="Введите пароль" />
+            </div>
+        </div>
+
+        <div class="mt-4">
+            <button type="submit" class="btn btn-primary w-100">Войти</button>
+        </div>
+    </EditForm>
+</div>
+
+@code {
+    private LoginModel loginModel = new();
+    private string? errorMessage;
+
+    public class LoginModel
+    {
+        [Required(ErrorMessage = "Введите логин")]
+        public string Login { get; set; } = string.Empty;
+
+        [Required(ErrorMessage = "Введите пароль")]
+        public string Password { get; set; } = string.Empty;
+    }
+
+    private async Task OnLoginClick()
+    {
+        errorMessage = null;
+        var user = await DbContext.Users.FirstOrDefaultAsync(u => u.Login == loginModel.Login);
+
+        if (user != null && BCrypt.Net.BCrypt.Verify(loginModel.Password, user.PasswordHash))
+        {
+            var token = GenerateJwtToken(user);
+            await JSRuntime.InvokeVoidAsync("localStorage.setItem", "authToken", token);
+            Navigation.NavigateTo("/home", forceLoad: true);
+        }
+        else
+        {
+            errorMessage = "Неверный логин или пароль";
+        }
+    }
+
+    private string GenerateJwtToken(User user)
+    {
+        var securityKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes("SuperSecretKeyForMyAwesomeBlazorApp_LabWork4_1234567890!"));
+        var credentials = new SigningCredentials(securityKey, SecurityAlgorithms.HmacSha256);
+        var claims = new[] {
+            new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
+            new Claim(ClaimTypes.Name, user.Login),
+            new Claim(ClaimTypes.Role, user.UserRole.ToString())
+        };
+        var token = new JwtSecurityToken("LR_4", "LR_4", claims, expires: DateTime.Now.AddHours(2), signingCredentials: credentials);
+        return new JwtSecurityTokenHandler().WriteToken(token);
+    }
+}

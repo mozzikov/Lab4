@@ -1,0 +1,145 @@
+﻿@page "/analytics"
+@rendermode InteractiveServer
+@inject LR_4.Data.AppDbContext DbContext
+@inject LR_4.Services.AnalyticsService Analytics
+@using LR_4.Models
+@using LR_4.Services
+@using Microsoft.EntityFrameworkCore
+
+<h3 class="mb-4">Анализ отклонений от графика</h3>
+
+@if (!loaded)
+{
+    <p>Загрузка...</p>
+}
+else if (results == null || !results.Any())
+{
+    <p>Нет данных.</p>
+}
+else
+{
+    <table class="table table-striped">
+        <thead>
+            <tr>
+                <th>Проект</th>
+                <th>Этапов</th>
+                <th>Выполнено</th>
+                <th>Просрочено</th>
+                <th>Прогресс</th>
+                <th>Отклонение от графика</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var r in results)
+            {
+                <tr style="cursor:pointer" @onclick="() => Toggle(r.ProjectId)">
+                    <td>@r.ProjectName</td>
+                    <td>@r.TotalStages</td>
+                    <td>@r.CompletedStages</td>
+                    <td>@r.OverdueStages</td>
+                    <td>@r.ProgressPercent%</td>
+                    <td>
+                        @if (r.Warnings.Any(w => w.Level == "critical"))
+                        {
+                            <span class="text-danger">@GetDeviationText(r)</span>
+                        }
+                        else if (r.Warnings.Any(w => w.Level == "warning"))
+                        {
+                            <span class="text-warning">@GetDeviationText(r)</span>
+                        }
+                        else
+                        {
+                            <span class="text-success">В пределах нормы</span>
+                        }
+                    </td>
+                </tr>
+
+                @if (expandedId == r.ProjectId)
+                {
+                    <tr>
+                        <td colspan="6" style="background: #f8f9fa;">
+                            <p class="mb-2">Заключение: @r.Summary</p>
+
+                            @if (r.Warnings.Any())
+                            {
+                                <p class="mb-1">Предупреждения:</p>
+                                <table class="table table-sm table-bordered mb-0" style="font-weight: normal; font-style: normal;">
+                                    <thead>
+                                        <tr>
+                                            <th style="width:100px; font-weight: normal;">Уровень</th>
+                                            <th style="font-weight: normal;">Описание</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach (var w in r.Warnings)
+                                        {
+                                            <tr>
+                                                <td>
+                                                    @if (w.Level == "critical")
+                                                    {
+                                                        <span class="text-danger">Критично</span>
+                                                    }
+                                                    else if (w.Level == "warning")
+                                                    {
+                                                        <span class="text-warning">Внимание</span>
+                                                    }
+                                                    else
+                                                    {
+                                                        <span>Инфо</span>
+                                                    }
+                                                </td>
+                                                <td>@w.Message</td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            }
+                            else
+                            {
+                                <p class="mb-0">Отклонений не обнаружено.</p>
+                            }
+                        </td>
+                    </tr>
+                }
+            }
+        </tbody>
+    </table>
+}
+
+@code {
+    private List<ProjectAnalysis>? results;
+    private bool loaded = false;
+    private int? expandedId;
+
+    protected override async Task OnInitializedAsync()
+    {
+        results = await Analytics.AnalyzeAll();
+        loaded = true;
+    }
+
+    private void Toggle(int projectId)
+    {
+        expandedId = expandedId == projectId ? null : projectId;
+    }
+
+    private string GetDeviationText(ProjectAnalysis r)
+    {
+        var parts = new List<string>();
+
+        if (r.OverdueStages > 0)
+            parts.Add($"просрочено {r.OverdueStages} эт.");
+
+        var unassigned = r.Warnings.Count(w => w.Message.Contains("не назначен"));
+        if (unassigned > 0)
+            parts.Add($"не назначено {unassigned} эт.");
+
+        var projectOverdue = r.Warnings.Any(w => w.Message.Contains("Проект просрочен"));
+        if (projectOverdue)
+            parts.Add("срок проекта истёк");
+
+        if (parts.Any())
+            return string.Join(", ", parts);
+
+        return "Незначительные";
+    }
+}

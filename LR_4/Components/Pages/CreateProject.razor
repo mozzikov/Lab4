@@ -1,0 +1,104 @@
+﻿@page "/projects/create"
+@rendermode InteractiveServer
+@inject LR_4.Data.AppDbContext DbContext
+@inject NavigationManager Navigation
+@using LR_4.Models
+@using System.ComponentModel.DataAnnotations
+
+<div class="d-flex justify-content-center align-items-center vh-100">
+    <EditForm Model="form" OnValidSubmit="OnSubmit" style="min-width: 500px;">
+        <DataAnnotationsValidator />
+        <h3 class="text-center mb-4">Создание проекта</h3>
+
+        @if (!string.IsNullOrEmpty(errorMessage))
+        {
+            <div class="alert alert-danger p-2 small">@errorMessage</div>
+        }
+
+        <div class="row mb-3 align-items-center">
+            <label class="col-4 col-form-label">Название:</label>
+            <div class="col-8">
+                <InputText @bind-Value="form.Name" class="form-control" placeholder="Название проекта" />
+                <ValidationMessage For="() => form.Name" />
+            </div>
+        </div>
+
+        <div class="row mb-3 align-items-center">
+            <label class="col-4 col-form-label">Адрес:</label>
+            <div class="col-8">
+                <InputText @bind-Value="form.Address" class="form-control" placeholder="Адрес объекта" />
+                <ValidationMessage For="() => form.Address" />
+            </div>
+        </div>
+
+        <div class="row mb-3 align-items-center">
+            <label class="col-4 col-form-label">Дата начала:</label>
+            <div class="col-8">
+                <InputDate @bind-Value="form.DateStart" class="form-control" />
+            </div>
+        </div>
+
+        <div class="row mb-3 align-items-center">
+            <label class="col-4 col-form-label">Дата окончания:</label>
+            <div class="col-8">
+                <InputDate @bind-Value="form.DateEnd" class="form-control" />
+            </div>
+        </div>
+
+        <div class="row mb-3 align-items-center">
+            <label class="col-4 col-form-label">Бюджет (₽):</label>
+            <div class="col-8">
+                <InputNumber @bind-Value="form.Budget" class="form-control" placeholder="0" />
+                <ValidationMessage For="() => form.Budget" />
+            </div>
+        </div>
+
+        <div class="mt-4">
+            <button type="submit" class="btn btn-primary w-100">Создать проект</button>
+        </div>
+    </EditForm>
+</div>
+
+@code {
+    private ProjectForm form = new();
+    private string? errorMessage;
+
+    public class ProjectForm
+    {
+        [Required(ErrorMessage = "Введите название")]
+        public string Name { get; set; } = string.Empty;
+
+        [Required(ErrorMessage = "Введите адрес")]
+        public string Address { get; set; } = string.Empty;
+
+        public DateTime DateStart { get; set; } = DateTime.Today;
+        public DateTime DateEnd { get; set; } = DateTime.Today.AddMonths(1);
+
+        [Required(ErrorMessage = "Введите бюджет")]
+        public double Budget { get; set; }
+    }
+
+    private async Task OnSubmit()
+    {
+        try
+        {
+            var project = new Project
+            {
+                Name = form.Name,
+                Address = form.Address,
+                DateStart = form.DateStart,
+                DateEnd = form.DateEnd,
+                Budget = form.Budget,
+                Status = Project.ProjectStatus.NotStarted
+            };
+
+            DbContext.Projects.Add(project);
+            await DbContext.SaveChangesAsync();
+            Navigation.NavigateTo("/home");
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.InnerException?.Message ?? ex.Message;
+        }
+    }
+}

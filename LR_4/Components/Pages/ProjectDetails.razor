@@ -1,0 +1,407 @@
+﻿@page "/projects/{Id:int}"
+@rendermode InteractiveServer
+@inject LR_4.Data.AppDbContext DbContext
+@inject NavigationManager Navigation
+@inject IJSRuntime JSRuntime
+@using LR_4.Models
+@using Microsoft.EntityFrameworkCore
+@using System.Text
+@using System.Text.Json
+
+<h3 class="mb-4">Детали проекта</h3>
+
+@if (!loaded)
+{
+    <p>Загрузка...</p>
+}
+else if (project == null)
+{
+    <p>Проект не найден.</p>
+}
+else
+{
+    <!-- ========== ОСНОВНАЯ ИНФОРМАЦИЯ О ПРОЕКТЕ ========== -->
+    <table class="table">
+        <tr><th>Название</th><td>@project.Name</td></tr>
+        <tr><th>Адрес</th><td>@project.Address</td></tr>
+        <tr><th>Дата начала</th><td>@project.DateStart.ToString("dd.MM.yyyy")</td></tr>
+        <tr><th>Дата окончания</th><td>@project.DateEnd.ToString("dd.MM.yyyy")</td></tr>
+        <tr><th>Бюджет</th><td>@project.Budget.ToString("N0") ₽</td></tr>
+        <tr><th>Статус</th><td>@GetStatusText(project.Status)</td></tr>
+    </table>
+
+    <hr />
+
+    <!-- ========== ФОРМА ДОБАВЛЕНИЯ ЭТАПА — ТОЛЬКО АДМИН ========== -->
+    @if (isAdmin)
+    {
+        <h4 class="mt-4 mb-3">Добавить этап</h4>
+
+        @if (!string.IsNullOrEmpty(errorMessage))
+        {
+            <div class="alert alert-danger p-2 small">@errorMessage</div>
+        }
+
+        <div class="row g-2 align-items-end mb-4">
+            <div class="col">
+                <label class="form-label small mb-1">Название</label>
+                <input @bind="newStageName" class="form-control form-control-sm" placeholder="Название этапа" />
+            </div>
+            <div class="col-auto">
+                <label class="form-label small mb-1">Начало</label>
+                <input type="date" @bind="newStageStart" class="form-control form-control-sm" />
+            </div>
+            <div class="col-auto">
+                <label class="form-label small mb-1">Окончание</label>
+                <input type="date" @bind="newStageEnd" class="form-control form-control-sm" />
+            </div>
+            <div class="col-auto">
+                <label class="form-label small mb-1">Исполнитель</label>
+                <select @bind="newStageUserId" class="form-select form-select-sm">
+                    <option value="0">не назначен</option>
+                    @foreach (var u in users)
+                    {
+                        <option value="@u.Id">@u.FullName</option>
+                    }
+                </select>
+            </div>
+            <div class="col-auto">
+                <button class="btn btn-success btn-sm" @onclick="AddStage">Добавить этап</button>
+            </div>
+        </div>
+
+        <hr />
+    }
+
+    <!-- ========== ТАБЛИЦА ЭТАПОВ ========== -->
+    <h4 class="mb-3">Этапы работ</h4>
+
+    @if (stages == null || !stages.Any())
+    {
+        <p>Этапов пока нет.</p>
+    }
+    else
+    {
+        <table class="table table-striped">
+            <thead>
+                <tr>
+                    <th>Название</th>
+                    <th>Исполнитель</th>
+                    <th>Начало</th>
+                    <th>Окончание</th>
+                    <th>Факт. завершение</th>
+                    <th>Статус</th>
+                    <th>Действия</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var s in stages)
+                {
+                    <tr>
+                        <td>@s.Name</td>
+
+                        <!-- Исполнитель: админ — выпадающий список, пользователь — текст -->
+                        <td>
+                            @if (isAdmin)
+                            {
+                                <select value="@(s.AssignedUserId?.ToString() ?? "0")"
+                                        @onchange="e => AssignUser(s.Id, e)"
+                                        class="form-select form-select-sm" style="width:160px">
+                                    <option value="0">нет</option>
+                                    @foreach (var u in users)
+                                    {
+                                        <option value="@u.Id">@u.FullName</option>
+                                    }
+                                </select>
+                            }
+                            else
+                            {
+                                @(s.AssignedUser?.FullName ?? "—")
+                            }
+                        </td>
+
+                        <td>@s.DateStart.ToString("dd.MM.yyyy")</td>
+                        <td>@s.DateEnd.ToString("dd.MM.yyyy")</td>
+                        <td>@(s.ActualEndDate?.ToString("dd.MM.yyyy") ?? "—")</td>
+
+                        <!-- Статус с цветом — ЕДИНСТВЕННОЕ место -->
+                        <td>
+                            <span class="badge @GetStatusBadgeClass(s.Status)">
+                                @GetStageStatusText(s.Status)
+                            </span>
+                        </td>
+
+                        <!-- Действия -->
+                        <td class="d-flex gap-1 align-items-center">
+                            @if (s.Status != ProjectStage.StageStatus.Completed && s.Status != ProjectStage.StageStatus.Overdue)
+                            {
+                                <input type="date"
+                                       value="@GetCompleteDate(s.Id)"
+                                       @onchange="e => SetCompleteDate(s.Id, e)"
+                                       class="form-control form-control-sm"
+                                       style="width:150px" />
+                                <button class="btn btn-success btn-sm" @onclick="() => CompleteStage(s.Id)">Завершить</button>
+                            }
+                            @if (isAdmin)
+                            {
+                                <button class="btn btn-danger btn-sm" @onclick="() => DeleteStage(s.Id)">Удалить</button>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+
+    <hr />
+
+    <!-- ========== КНОПКИ ВНИЗУ ========== -->
+    <div class="d-flex gap-2 mt-3">
+        <a href="/home" class="btn btn-secondary">Назад</a>
+
+        @if (isAdmin && project.Status == Project.ProjectStatus.NotStarted)
+        {
+            <button class="btn btn-primary" @onclick="StartProject">Начать проект</button>
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public int Id { get; set; }
+
+    private Project? project;
+    private List<ProjectStage>? stages;
+    private List<User> users = new();
+    private string? errorMessage;
+    private bool loaded = false;
+    private bool isAdmin = false;
+    private int currentUserId;
+
+    private string newStageName = "";
+    private DateTime newStageStart = DateTime.Today;
+    private DateTime newStageEnd = DateTime.Today.AddDays(14);
+    private int newStageUserId = 0;
+
+    private Dictionary<int, DateTime> completeDates = new();
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+
+        try
+        {
+            await ReadUserFromToken();
+            await LoadProject();
+
+            users = await DbContext.Users
+                .Where(u => u.UserRole == User.Role.User)
+                .ToListAsync();
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.InnerException?.Message ?? ex.Message;
+        }
+
+        loaded = true;
+        StateHasChanged();
+    }
+
+    // "http://schemas.microsoft.com/ws/2008/06/identity/claims/role"
+    // "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier"
+    private async Task ReadUserFromToken()
+    {
+        var token = await JSRuntime.InvokeAsync<string>("localStorage.getItem", "authToken");
+        if (string.IsNullOrEmpty(token)) return;
+
+        var parts = token.Split('.');
+        if (parts.Length != 3) return;
+
+        var payload = parts[1];
+        payload = payload.Replace('-', '+').Replace('_', '/');
+        switch (payload.Length % 4)
+        {
+            case 2: payload += "=="; break;
+            case 3: payload += "="; break;
+        }
+
+        var json = Encoding.UTF8.GetString(Convert.FromBase64String(payload));
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+
+        foreach (var prop in root.EnumerateObject())
+        {
+            if (prop.Name.Contains("role", StringComparison.OrdinalIgnoreCase))
+            {
+                isAdmin = prop.Value.GetString() == "Admin";
+                break;
+            }
+        }
+
+        foreach (var prop in root.EnumerateObject())
+        {
+            if (prop.Name.Contains("nameidentifier", StringComparison.OrdinalIgnoreCase)
+                || prop.Name == "nameid"
+                || prop.Name == "sub")
+            {
+                int.TryParse(prop.Value.GetString(), out currentUserId);
+                break;
+            }
+        }
+    }
+
+    private async Task LoadProject()
+    {
+        project = await DbContext.Projects
+            .Include(p => p.Stages)
+                .ThenInclude(s => s.AssignedUser)
+            .FirstOrDefaultAsync(p => p.Id == Id);
+
+        if (project?.Stages != null)
+        {
+            stages = isAdmin
+                ? project.Stages.ToList()
+                : project.Stages.Where(s => s.AssignedUserId == currentUserId).ToList();
+
+            foreach (var s in stages)
+            {
+                if (s.Id > 0 && !completeDates.ContainsKey(s.Id))
+                    completeDates[s.Id] = DateTime.Today;
+            }
+        }
+        else
+        {
+            stages = new();
+        }
+    }
+
+    private string GetCompleteDate(int stageId)
+    {
+        return completeDates.ContainsKey(stageId)
+            ? completeDates[stageId].ToString("yyyy-MM-dd")
+            : DateTime.Today.ToString("yyyy-MM-dd");
+    }
+
+    private void SetCompleteDate(int stageId, ChangeEventArgs e)
+    {
+        if (DateTime.TryParse(e.Value?.ToString(), out var date))
+            completeDates[stageId] = date;
+    }
+
+    private async Task AddStage()
+    {
+        errorMessage = null;
+
+        if (string.IsNullOrWhiteSpace(newStageName))
+        {
+            errorMessage = "Введите название этапа";
+            return;
+        }
+
+        try
+        {
+            var stage = new ProjectStage
+            {
+                Name = newStageName,
+                DateStart = DateTime.SpecifyKind(newStageStart, DateTimeKind.Utc),
+                DateEnd = DateTime.SpecifyKind(newStageEnd, DateTimeKind.Utc),
+                Status = ProjectStage.StageStatus.NotStarted,
+                ProjectId = Id,
+                AssignedUserId = newStageUserId > 0 ? newStageUserId : null
+            };
+
+            DbContext.ProjectStages.Add(stage);
+            await DbContext.SaveChangesAsync();
+
+            newStageName = "";
+            newStageStart = DateTime.Today;
+            newStageEnd = DateTime.Today.AddDays(14);
+            newStageUserId = 0;
+            await LoadProject();
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.InnerException?.Message ?? ex.Message;
+        }
+    }
+
+    private async Task DeleteStage(int stageId)
+    {
+        var stage = await DbContext.ProjectStages.FindAsync(stageId);
+        if (stage != null)
+        {
+            DbContext.ProjectStages.Remove(stage);
+            await DbContext.SaveChangesAsync();
+            completeDates.Remove(stageId);
+            await LoadProject();
+        }
+    }
+
+    private async Task AssignUser(int stageId, ChangeEventArgs e)
+    {
+        var stage = await DbContext.ProjectStages.FindAsync(stageId);
+        if (stage == null) return;
+
+        if (int.TryParse(e.Value?.ToString(), out var userId))
+        {
+            stage.AssignedUserId = userId > 0 ? userId : null;
+            await DbContext.SaveChangesAsync();
+            await LoadProject();
+        }
+    }
+
+    private async Task CompleteStage(int stageId)
+    {
+        var stage = await DbContext.ProjectStages.FindAsync(stageId);
+        if (stage == null) return;
+
+        var actualDate = completeDates.ContainsKey(stageId)
+            ? completeDates[stageId]
+            : DateTime.Today;
+
+        stage.ActualEndDate = DateTime.SpecifyKind(actualDate, DateTimeKind.Utc);
+
+        stage.Status = actualDate.Date > stage.DateEnd.Date
+            ? ProjectStage.StageStatus.Overdue
+            : ProjectStage.StageStatus.Completed;
+
+        await DbContext.SaveChangesAsync();
+        await LoadProject();
+    }
+
+    private async Task StartProject()
+    {
+        if (project != null)
+        {
+            project.Status = Project.ProjectStatus.InProgress;
+            await DbContext.SaveChangesAsync();
+        }
+    }
+
+    private string GetStatusBadgeClass(ProjectStage.StageStatus status) => status switch
+    {
+        ProjectStage.StageStatus.NotStarted => "bg-secondary",
+        ProjectStage.StageStatus.InProgress => "bg-primary",
+        ProjectStage.StageStatus.Completed => "bg-success",
+        ProjectStage.StageStatus.Overdue => "bg-danger",
+        _ => "bg-secondary"
+    };
+
+    private string GetStatusText(Project.ProjectStatus status) => status switch
+    {
+        Project.ProjectStatus.NotStarted => "Не начат",
+        Project.ProjectStatus.InProgress => "В процессе",
+        Project.ProjectStatus.Completed => "Завершён",
+        Project.ProjectStatus.Suspended => "Приостановлен",
+        Project.ProjectStatus.Overdue => "Просрочен",
+        _ => status.ToString()
+    };
+
+    private string GetStageStatusText(ProjectStage.StageStatus status) => status switch
+    {
+        ProjectStage.StageStatus.NotStarted => "Не начат",
+        ProjectStage.StageStatus.InProgress => "В процессе",
+        ProjectStage.StageStatus.Completed => "Завершён",
+        ProjectStage.StageStatus.Overdue => "Просрочен",
+        _ => status.ToString()
+    };
+}
